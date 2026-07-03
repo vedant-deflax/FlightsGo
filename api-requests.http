@@ -1,0 +1,320 @@
+### =========================================================================
+### Flight Reservation Backend - Sample API Requests
+###
+### This file works directly with:
+###   - VS Code's "REST Client" extension (humao.rest-client)
+###   - JetBrains' built-in HTTP Client (PyCharm/IntelliJ)
+###
+### Just open this file, click "Send Request" above each block, top to
+### bottom. Requests that depend on a previous response (e.g. using the
+### JWT token, or a flight/booking ID) reference variables captured from
+### prior responses automatically via the @name + {{request.response...}}
+### syntax below.
+###
+### Equivalent curl commands are included as comments under each request
+### for anyone without an HTTP client extension installed.
+### =========================================================================
+
+@baseUrl = http://localhost:8000/api/v1
+
+
+### -------------------------------------------------------------------------
+### HEALTH CHECK
+### -------------------------------------------------------------------------
+
+GET http://localhost:8000/health
+
+# curl http://localhost:8000/health
+
+
+### -------------------------------------------------------------------------
+### AUTH: Register a regular user
+### -------------------------------------------------------------------------
+
+# @name registerUser
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "full_name": "Alice Johnson",
+  "password": "SecurePass123"
+}
+
+# curl -X POST {{baseUrl}}/auth/register \
+#   -H "Content-Type: application/json" \
+#   -d '{"email":"alice@example.com","full_name":"Alice Johnson","password":"SecurePass123"}'
+
+
+### AUTH: Register a second user (to demonstrate booking-ownership rules)
+
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "bob@example.com",
+  "full_name": "Bob Smith",
+  "password": "SecurePass123"
+}
+
+
+### AUTH: Register the user we'll later promote to admin
+
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "admin@example.com",
+  "full_name": "Admin User",
+  "password": "AdminPass123"
+}
+
+
+### -------------------------------------------------------------------------
+### AUTH: Log in (note: form-encoded body, not JSON - standard OAuth2
+### password flow. "username" carries the email address.)
+### -------------------------------------------------------------------------
+
+# @name loginUser
+POST {{baseUrl}}/auth/login
+Content-Type: application/x-www-form-urlencoded
+
+username=alice@example.com&password=SecurePass123
+
+# curl -X POST {{baseUrl}}/auth/login \
+#   -H "Content-Type: application/x-www-form-urlencoded" \
+#   -d "username=alice@example.com&password=SecurePass123"
+
+### Capture the token for use in subsequent requests below.
+@userToken = {{loginUser.response.body.access_token}}
+
+
+### AUTH: Log in as admin (after promoting via scripts/promote_to_admin.py -
+### see README "Granting admin access")
+
+# @name loginAdmin
+POST {{baseUrl}}/auth/login
+Content-Type: application/x-www-form-urlencoded
+
+username=admin@example.com&password=AdminPass123
+
+@adminToken = {{loginAdmin.response.body.access_token}}
+
+
+### -------------------------------------------------------------------------
+### AUTH: Get my profile (requires bearer token)
+### -------------------------------------------------------------------------
+
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{userToken}}
+
+# curl {{baseUrl}}/auth/me -H "Authorization: Bearer <token>"
+
+
+### =========================================================================
+### FLIGHTS
+### =========================================================================
+
+### FLIGHTS: Add a new flight (admin only)
+
+# @name createFlight
+POST {{baseUrl}}/flights/
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "flight_number": "AI202",
+  "airline": "Air India",
+  "source": "Delhi",
+  "destination": "Mumbai",
+  "departure_time": "2026-09-15T10:00:00Z",
+  "arrival_time": "2026-09-15T12:15:00Z",
+  "price": "4999.99",
+  "total_seats": 150
+}
+
+# curl -X POST {{baseUrl}}/flights/ \
+#   -H "Authorization: Bearer <admin_token>" \
+#   -H "Content-Type: application/json" \
+#   -d '{"flight_number":"AI202","airline":"Air India","source":"Delhi","destination":"Mumbai","departure_time":"2026-09-15T10:00:00Z","arrival_time":"2026-09-15T12:15:00Z","price":"4999.99","total_seats":150}'
+
+@flightId = {{createFlight.response.body.id}}
+
+
+### FLIGHTS: Attempt to add a flight as a non-admin (expect 403 Forbidden)
+
+POST {{baseUrl}}/flights/
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "flight_number": "UK900",
+  "airline": "Vistara",
+  "source": "Bangalore",
+  "destination": "Delhi",
+  "departure_time": "2026-09-16T08:00:00Z",
+  "arrival_time": "2026-09-16T10:30:00Z",
+  "price": "3499.00",
+  "total_seats": 180
+}
+
+
+### FLIGHTS: Add a second flight, used below for search examples
+
+POST {{baseUrl}}/flights/
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "flight_number": "UK955",
+  "airline": "Vistara",
+  "source": "Bangalore",
+  "destination": "Delhi",
+  "departure_time": "2026-09-16T08:00:00Z",
+  "arrival_time": "2026-09-16T10:30:00Z",
+  "price": "3499.00",
+  "total_seats": 180
+}
+
+
+### FLIGHTS: List all flights (public - no auth required)
+
+GET {{baseUrl}}/flights/
+
+# curl {{baseUrl}}/flights/
+
+
+### FLIGHTS: List with pagination
+
+GET {{baseUrl}}/flights/?skip=0&limit=10
+
+
+### FLIGHTS: Search by source only (public, case-insensitive, partial match)
+
+GET {{baseUrl}}/flights/search?source=delhi
+
+# curl "{{baseUrl}}/flights/search?source=delhi"
+
+
+### FLIGHTS: Search by destination only
+
+GET {{baseUrl}}/flights/search?destination=delhi
+
+
+### FLIGHTS: Search by both source and destination
+
+GET {{baseUrl}}/flights/search?source=bangalore&destination=delhi
+
+
+### FLIGHTS: Get a single flight by ID (public)
+
+GET {{baseUrl}}/flights/{{flightId}}
+
+# curl {{baseUrl}}/flights/<flight_id>
+
+
+### FLIGHTS: Update a flight - partial update, admin only (only sends the
+### fields being changed; everything else is left untouched)
+
+PUT {{baseUrl}}/flights/{{flightId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "price": "5499.00"
+}
+
+# curl -X PUT {{baseUrl}}/flights/<flight_id> \
+#   -H "Authorization: Bearer <admin_token>" \
+#   -H "Content-Type: application/json" \
+#   -d '{"price":"5499.00"}'
+
+
+### FLIGHTS: Delete a flight - admin only
+### (Will fail with 409 if the flight already has bookings - see the
+### Bookings section below. Try this AFTER cancelling/without creating
+### any bookings on this particular flight to see a clean 204.)
+
+DELETE {{baseUrl}}/flights/{{flightId}}
+Authorization: Bearer {{adminToken}}
+
+# curl -X DELETE {{baseUrl}}/flights/<flight_id> -H "Authorization: Bearer <admin_token>"
+
+
+### =========================================================================
+### BOOKINGS
+### =========================================================================
+
+### BOOKINGS: Book seats on a flight (any authenticated user)
+### NOTE: run "FLIGHTS: Add a second flight" above first if you deleted
+### the first flight in the step above, and update flightId accordingly.
+
+# @name createBooking
+POST {{baseUrl}}/bookings/
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "flight_id": "{{flightId}}",
+  "seat_count": 2
+}
+
+# curl -X POST {{baseUrl}}/bookings/ \
+#   -H "Authorization: Bearer <user_token>" \
+#   -H "Content-Type: application/json" \
+#   -d '{"flight_id":"<flight_id>","seat_count":2}'
+
+@bookingId = {{createBooking.response.body.id}}
+
+
+### BOOKINGS: Book more seats than are available (expect 409 Conflict -
+### this is the overbooking-prevention check)
+
+POST {{baseUrl}}/bookings/
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{
+  "flight_id": "{{flightId}}",
+  "seat_count": 999
+}
+
+
+### BOOKINGS: View my bookings (only returns the caller's own bookings)
+
+GET {{baseUrl}}/bookings/me
+Authorization: Bearer {{userToken}}
+
+# curl {{baseUrl}}/bookings/me -H "Authorization: Bearer <user_token>"
+
+
+### BOOKINGS: View my bookings, filtered by status
+
+GET {{baseUrl}}/bookings/me?status=confirmed
+Authorization: Bearer {{userToken}}
+
+###
+
+GET {{baseUrl}}/bookings/me?status=cancelled
+Authorization: Bearer {{userToken}}
+
+
+### BOOKINGS: Another user tries to cancel this booking (expect 404 - not
+### 403 - so a non-owner can't even confirm the booking ID exists)
+
+POST {{baseUrl}}/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{adminToken}}
+
+
+### BOOKINGS: Cancel my own booking (releases seats back to the flight)
+
+POST {{baseUrl}}/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{userToken}}
+
+# curl -X POST {{baseUrl}}/bookings/<booking_id>/cancel -H "Authorization: Bearer <user_token>"
+
+
+### BOOKINGS: Cancel it again (expect 409 - already cancelled)
+
+POST {{baseUrl}}/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{userToken}}

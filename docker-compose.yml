@@ -1,0 +1,66 @@
+# --------------------------------------------------------------------------
+# Flight Reservation Backend - docker-compose
+#
+# Brings up two services:
+#   db  - PostgreSQL 16
+#   app - the FastAPI application (built from ./Dockerfile)
+#
+# Usage:
+#   cp .env.example .env    # then edit SECRET_KEY at minimum
+#   docker compose up --build
+#
+# The app becomes reachable at http://localhost:8000 (docs at /docs) once
+# the db service reports healthy.
+# --------------------------------------------------------------------------
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: flight_reservation_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-flight_reservation_db}
+    ports:
+      # Exposed on the host too, so you can connect a local DB client
+      # (psql, DBeaver, etc.) directly at localhost:5432 if useful.
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-flight_reservation_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: flight_reservation_app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Overrides whatever DATABASE_URL is in .env (which is meant for
+      # host-based/non-Docker dev, where postgres is reachable at
+      # "localhost") with the docker-compose service name "db" instead -
+      # containers reach each other by service name on the compose network,
+      # not "localhost".
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-flight_reservation_db}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      # Live-reload source mount: local edits under ./app are reflected in
+      # the running container immediately, combined with --reload below.
+      # Remove this volume (and the --reload flag) for a prod-like run.
+      - ./app:/app/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  postgres_data:
